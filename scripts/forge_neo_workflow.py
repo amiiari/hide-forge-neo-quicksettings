@@ -45,7 +45,6 @@ def _patched_make_checkpoint_manager_ui():
     )
 
     hidden = set(_get_hidden())
-    print(f"[hide-quicksettings] _patched_make_checkpoint_manager_ui called. Hidden: {hidden}", flush=True)
 
     if shared.opts.sd_model_checkpoint in [None, "None", "none", ""]:
         if len(sd_models.checkpoints_list) == 0:
@@ -111,30 +110,29 @@ def _patched_make_checkpoint_manager_ui():
     _wire_preset_swap(ui_forge_preset)
 
 def _get_hidden():
-    """Read hidden items, falling back to old key if new one isn't registered yet."""
-    return (
-        getattr(shared.opts, 'hide_quicksettings_hidden_items', None)
-        or getattr(shared.opts, 'forge_neo_workflow_hidden_quicksettings', None)
-        or []
-    )
+    """Hidden items. Presence-based (not truthiness): an emptied checkbox group
+    must mean "hide nothing", not "fall back to the stale pre-rename key"."""
+    data = shared.opts.data
+    if 'hide_quicksettings_hidden_items' in data:
+        return data['hide_quicksettings_hidden_items'] or []
+    return data.get('forge_neo_workflow_hidden_quicksettings') or []
 
 def _apply_patch():
     from modules_forge import main_entry
     if not hasattr(main_entry, 'make_checkpoint_manager_ui'):
-        print("[hide-quicksettings] make_checkpoint_manager_ui NOT found on main_entry!", flush=True)
+        print("[hide-quicksettings] make_checkpoint_manager_ui not found on main_entry — patch skipped", flush=True)
         return
     hidden = set(_get_hidden())
-    # Also remove Forge quicksettings keys from opts.quicksettings_list
-    mapping_to_qs = {
-        "Checkpoint":          "sd_model_checkpoint",
-        "VAE / Text Encoder":  "sd_vae",
-    }
-    for label, qs_key in mapping_to_qs.items():
+    # Never mutate opts.quicksettings_list here: Options.save() dumps that very
+    # list into config.json, so an in-place remove would be PERSISTED by the
+    # next unrelated settings save and survive uninstalling this extension.
+    stale = {"Checkpoint": "sd_model_checkpoint", "VAE / Text Encoder": "sd_vae"}
+    for label, qs_key in stale.items():
         if label in hidden and qs_key in shared.opts.quicksettings_list:
-            shared.opts.quicksettings_list.remove(qs_key)
+            print(f"[hide-quicksettings] '{qs_key}' is in Settings > Quicksettings List and "
+                  f"will still render there; remove it from that setting to hide it.", flush=True)
 
     main_entry.make_checkpoint_manager_ui = _patched_make_checkpoint_manager_ui
-    print(f"[hide-quicksettings] Patch applied. make_checkpoint_manager_ui replaced.", flush=True)
 
 # ---------------------------------------------------------------- Feature 3+5
 # Per-preset generation defaults: switching the UI Preset dropdown (and every
@@ -255,8 +253,6 @@ def _snapshot_preset(preset, targets, values):
             changed = True
     if changed:
         shared.opts.save(shared.config_filename)
-    else:
-        print("[hide-quicksettings] defaults-save: nothing differed from stored presets", flush=True)
     return saved
 
 
@@ -276,26 +272,12 @@ def _wire_preset_swap(preset_dd):
         return _apply_preset(preset, targets)
 
     preset_dd.change(_on_apply, inputs=[preset_dd], outputs=comps, queue=False, show_progress=False)
-    # Also apply on every UI load, so per-preset defaults (ADetailer models,
-    # hires settings, ...) come back after a restart regardless of ui-config.
+    # Also apply on every page load, so per-preset defaults (ADetailer models,
+    # hires settings, prompts) come back after a restart regardless of ui-config.
+    # Safe on a plain F5 too: Forge keeps no typed text across reloads (its
+    # localStorage only holds task ids), so this only ever replaces defaults
+    # with better defaults — never a user's in-progress edit.
     Context.root_block.load(_on_apply, inputs=[preset_dd], outputs=comps, queue=False, show_progress=False)
-    print(f"[hide-quicksettings] Preset swap wired for {len(targets)} fields.", flush=True)
-
-    # Batch ADetailer exposes a refresh hook: re-clone its slots on preset
-    # switch too (it builds before the top bar, so the hook exists by now).
-    # Wired AFTER the main handler so the ADetailer widgets are already synced
-    # to the new preset when the batch slots re-read them.
-    hook = getattr(shared, "batch_adetailer_refresh", None)
-    if hook:
-        _batch_fn, _batch_comps = hook
-        preset_dd.change(
-            lambda preset: _batch_fn(preset),
-            inputs=[preset_dd],
-            outputs=_batch_comps,
-            queue=False,
-            show_progress=False,
-        )
-        print("[hide-quicksettings] Batch ADetailer slots follow preset switches.", flush=True)
 
 
 def _on_after_component(component, **kwargs):
@@ -338,11 +320,9 @@ def _save_preset_defaults(loadsave, values):
             aligned.append(value_by_elemid[t[0]])
         else:
             missing.append(t[0])
-    print(
-        f"[hide-quicksettings] defaults-save: preset={preset} matched={len(targets)}/{len(_GEN_TARGETS)}"
-        + (f" missing={missing}" if missing else ""),
-        flush=True,
-    )
+    if missing:
+        print(f"[hide-quicksettings] defaults-save: {len(missing)} field(s) not in the "
+              f"settings mapping, skipped: {missing}", flush=True)
     return _snapshot_preset(preset, targets, aligned)
 
 
@@ -363,9 +343,7 @@ def _patched_ui_apply(self, *values):
 ui_loadsave.UiLoadsave.ui_apply = _patched_ui_apply
 
 # Apply the patch before UI is built (happens at import time via script loading)
-print("[hide-quicksettings] Loading extension...", flush=True)
 _apply_patch()
-print(f"[hide-quicksettings] Patch applied. Hidden: {_get_hidden()}", flush=True)
 
 # Register settings under a new section in Forge Neo Settings
 shared.options_templates.update(
@@ -384,7 +362,7 @@ shared.options_templates.update(
             .info("Select which quicksetting elements to hide from the top bar. Requires UI reload.")
             .needs_reload_ui(),
             "hide_quicksettings_preset_labels": shared.OptionInfo(
-                "sd:anima, xl:illustrious",
+                "",
                 "Preset display labels",
             )
             .info("Rename entries of the UI Preset dropdown, format: value:label, value:label (e.g. sd:anima, xl:illustrious). Display only — configs still use the real preset names. Requires UI reload.")
