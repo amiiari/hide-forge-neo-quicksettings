@@ -5,8 +5,8 @@ you can even choose which ones to remove!!! wow! in settings yeah
 NEW: you can also rename the UI Preset entries (like showing `sd` as `anima` and `xl` as `illustrious`) — set "Preset display labels" in the same settings page, format `value:label, value:label`. it's display-only, so all your per-preset settings keep working.
 
 NEWER:
-- **per-preset generation defaults** — switching preset (and every page load) fills the txt2img/img2img prompt + negative prompt, hires-fix upscaler / denoising / upscale-by, img2img denoising, and every ADetailer unit's model + prompt + negative prompt with that preset's defaults. set them on each preset's own settings page (Settings → SD, Settings → XL, ...). empty = that box is left alone; the word `EMPTY` = actually clear the field.
-- **Settings → Defaults → Apply also saves those fields** into the *active* preset's defaults, so you can set everything up in the UI and snapshot it instead of typing values into settings boxes.
+- **per-preset generation defaults** — switching preset fills the txt2img/img2img prompt + negative prompt, hires-fix upscaler / denoising / upscale-by, img2img denoising, and every ADetailer unit's model + prompt + negative prompt with that preset's defaults. set them on each preset's own settings page (Settings → SD, Settings → XL, ...). every page load re-applies all of it except the prompt + negative prompt boxes. empty = that box is left alone; the word `EMPTY` = actually clear the field.
+- **Settings → Defaults → Apply also saves those fields** (all but the main prompt + negative prompt, which you set on the preset's settings page) into the *active* preset's defaults, so you can set everything up in the UI and snapshot it instead of typing values into settings boxes.
 - **hidden presets** — tick the presets you never use under "Hidden presets" and they vanish from the dropdown. the active one always stays visible.
 
 ## Installation

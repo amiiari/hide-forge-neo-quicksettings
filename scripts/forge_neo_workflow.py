@@ -1,5 +1,5 @@
 import gradio as gr
-from modules import script_callbacks, shared, ui_loadsave
+from modules import script_callbacks, shared
 from modules_forge.presets import PresetArch as _PresetArch
 
 # Mapping of setting labels -> elem_id for Forge quicksetting dropdowns
@@ -53,7 +53,6 @@ def _patched_make_checkpoint_manager_ui():
             shared.opts.set("sd_model_checkpoint", next(iter(sd_models.checkpoints_list.values())).name)
 
     preset_choices = _preset_choices(PresetArch)
-    ui_forge_preset = None
     if "UI Preset" not in hidden:
         ui_forge_preset = gr.Dropdown(label="UI Preset", value=lambda: shared.opts.forge_preset, choices=preset_choices, elem_id="forge_ui_preset")
     else:
@@ -61,14 +60,12 @@ def _patched_make_checkpoint_manager_ui():
         with gr.Group(visible=False):
             ui_forge_preset = gr.Dropdown(label="UI Preset", value=lambda: shared.opts.forge_preset, choices=preset_choices, elem_id="forge_ui_preset")
 
-    ui_checkpoint = None
     if "Checkpoint" not in hidden:
         ui_checkpoint = gr.Dropdown(label="Checkpoint", value=None, choices=None, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
     else:
         with gr.Group(visible=False):
             ui_checkpoint = gr.Dropdown(label="Checkpoint", value=None, choices=None, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
 
-    ui_vae = None
     if "VAE / Text Encoder" not in hidden:
         ui_vae = gr.Dropdown(label="VAE / Text Encoder", value=None, choices=None, multiselect=True, elem_id="setting_sd_modules", elem_classes=["model_selection"])
     else:
@@ -89,7 +86,6 @@ def _patched_make_checkpoint_manager_ui():
     refresh_button.click(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
     Context.root_block.load(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
 
-    ui_forge_unet_dtype = None
     if "Diffusion in Low Bits" not in hidden:
         ui_forge_unet_dtype = gr.Dropdown(label="Diffusion in Low Bits", value=lambda: shared.opts.forge_unet_storage_dtype, choices=list(forge_unet_storage_dtype_options.keys()), elem_id="forge_ui_dtype")
     else:
@@ -135,26 +131,24 @@ def _apply_patch():
     main_entry.make_checkpoint_manager_ui = _patched_make_checkpoint_manager_ui
 
 # ---------------------------------------------------------------- Feature 3+5
-# Per-preset generation defaults: switching the UI Preset dropdown (and every
-# UI (re)load) fills the txt2img prompt / negative prompt, hires-fix upscaler /
-# denoising / upscale-by, and the ADetailer unit models with that preset's
-# defaults (Settings -> the preset's own page, e.g. SD / XL).
+# Per-preset generation defaults: switching the UI Preset dropdown fills the
+# txt2img prompt / negative prompt, hires-fix upscaler / denoising / upscale-by,
+# and the ADetailer unit fields with that preset's defaults (Settings -> the
+# preset's own page, e.g. SD / XL). Every UI (re)load re-applies all but the prompts.
 # Empty default = leave that box alone.
 
-# (elem_id to capture, per-preset option key template, value type, snapshot)
-# snap=True fields are saved into the ACTIVE preset's defaults by
-# Settings -> Defaults -> Apply (Feature 6). Prompts included — snap=False on
-# them meant Defaults-Apply silently skipped the prompt boxes and the next UI
-# load restored the old stored defaults over whatever the user had typed.
+# (elem_id to capture, per-preset option key template, value type). All but
+# _MAIN_PROMPTS are also saved into the ACTIVE preset's defaults by
+# Settings -> Defaults -> Apply (Feature 6).
 _GEN_TARGETS = [
-    ("txt2img_prompt", "{p}_default_prompt", "str", True),
-    ("txt2img_neg_prompt", "{p}_default_neg_prompt", "str", True),
-    ("img2img_prompt", "{p}_default_prompt", "str", True),
-    ("img2img_neg_prompt", "{p}_default_neg_prompt", "str", True),
-    ("txt2img_hr_upscaler", "{p}_default_hr_upscaler", "str", True),
-    ("txt2img_denoising_strength", "{p}_default_hr_denoise", "float", True),
-    ("txt2img_hr_scale", "{p}_default_hr_scale", "float", True),
-    ("img2img_denoising_strength", "{p}_default_i2i_denoise", "float", True),
+    ("txt2img_prompt", "{p}_default_prompt", "str"),
+    ("txt2img_neg_prompt", "{p}_default_neg_prompt", "str"),
+    ("img2img_prompt", "{p}_default_prompt", "str"),
+    ("img2img_neg_prompt", "{p}_default_neg_prompt", "str"),
+    ("txt2img_hr_upscaler", "{p}_default_hr_upscaler", "str"),
+    ("txt2img_denoising_strength", "{p}_default_hr_denoise", "float"),
+    ("txt2img_hr_scale", "{p}_default_hr_scale", "float"),
+    ("img2img_denoising_strength", "{p}_default_i2i_denoise", "float"),
     # Sampler/scheduler are deliberately NOT here: Forge Neo already switches
     # them per preset natively ({preset}_t2i_sampler / _t2i_scheduler /
     # _i2i_sampler / _i2i_scheduler, applied by main_entry.on_preset_change) —
@@ -179,17 +173,23 @@ for _u in range(1, _AD_UNITS + 1):
     _suf = _unit_elem_suffix(_u)
     for _tab in ("txt2img", "img2img"):
         _GEN_TARGETS += [
-            (f"script_{_tab}_adetailer_ad_model{_suf}", f"{{p}}_default_ad_model_{_u}", "str", True),
-            (f"script_{_tab}_adetailer_ad_prompt{_suf}", f"{{p}}_default_ad_prompt_{_u}", "str", True),
-            (f"script_{_tab}_adetailer_ad_negative_prompt{_suf}", f"{{p}}_default_ad_neg_prompt_{_u}", "str", True),
+            (f"script_{_tab}_adetailer_ad_model{_suf}", f"{{p}}_default_ad_model_{_u}", "str"),
+            (f"script_{_tab}_adetailer_ad_prompt{_suf}", f"{{p}}_default_ad_prompt_{_u}", "str"),
+            (f"script_{_tab}_adetailer_ad_negative_prompt{_suf}", f"{{p}}_default_ad_neg_prompt_{_u}", "str"),
         ]
 
 _captured = {}
 
+# The main prompt boxes: filled on preset SWITCH only. Not on page load (that would
+# overwrite whatever ui-config/you put there on every F5), and never snapshotted by
+# Defaults -> Apply (an empty box saved as EMPTY, and Lan reads
+# {preset}_default_neg_prompt directly) — edit them on the preset's Settings page.
+_MAIN_PROMPTS = {"txt2img_prompt", "txt2img_neg_prompt", "img2img_prompt", "img2img_neg_prompt"}
+
 
 def _apply_preset(preset, targets):
     out = []
-    for elem, key_tpl, typ, _snap in targets:
+    for elem, key_tpl, typ in targets:
         raw = getattr(shared.opts, key_tpl.format(p=preset), "")
         raw = "" if raw is None else str(raw).strip()
         if not raw:
@@ -217,8 +217,7 @@ def _apply_preset(preset, targets):
 
 
 def _snapshot_preset(preset, targets, values):
-    """Save the given UI values into the given preset's settings (only for
-    snap=True fields). Returns how many fields were saved. Also syncs the
+    """Save the given UI values into the given preset's settings. Also syncs the
     server-side component .value so e.g. Batch ADetailer sees them at once.
 
     The txt2img and img2img instances of a widget share one setting key; the
@@ -226,8 +225,8 @@ def _snapshot_preset(preset, targets, values):
     saves (otherwise the untouched tab's stale value silently overwrites)."""
     winner_by_key = {}
     elems_by_key = {}
-    for (elem, key_tpl, typ, snap), val in zip(targets, values):
-        if not snap or val is None:
+    for (elem, key_tpl, typ), val in zip(targets, values):
+        if val is None:
             continue
         if typ == "float":
             raw = str(val)
@@ -237,10 +236,8 @@ def _snapshot_preset(preset, targets, values):
         elems_by_key.setdefault(key, []).append(elem)
         if key not in winner_by_key or raw != str(getattr(shared.opts, key, "")):
             winner_by_key[key] = (raw, val)
-    saved = 0
     changed = False
     for key, (raw, val) in winner_by_key.items():
-        saved += 1
         for elem in elems_by_key[key]:
             try:
                 _captured[elem].value = val
@@ -253,7 +250,6 @@ def _snapshot_preset(preset, targets, values):
             changed = True
     if changed:
         shared.opts.save(shared.config_filename)
-    return saved
 
 
 def _wire_preset_swap(preset_dd):
@@ -272,82 +268,50 @@ def _wire_preset_swap(preset_dd):
         return _apply_preset(preset, targets)
 
     preset_dd.change(_on_apply, inputs=[preset_dd], outputs=comps, queue=False, show_progress=False)
-    # Also apply on every page load, so per-preset defaults (ADetailer models,
-    # hires settings, prompts) come back after a restart regardless of ui-config.
-    # Safe on a plain F5 too: Forge keeps no typed text across reloads (its
-    # localStorage only holds task ids), so this only ever replaces defaults
-    # with better defaults — never a user's in-progress edit.
-    Context.root_block.load(_on_apply, inputs=[preset_dd], outputs=comps, queue=False, show_progress=False)
+
+    # Also apply on every page load, so ADetailer models and hires settings come
+    # back after a restart regardless of ui-config — everything but the prompts.
+    rest = [t for t in targets if t[0] not in _MAIN_PROMPTS]
+    rest_comps = [_captured[t[0]] for t in rest]
+    if rest:
+        Context.root_block.load(lambda preset: _apply_preset(preset, rest), inputs=[preset_dd],
+                                outputs=rest_comps, queue=False, show_progress=False)
+
+    # Feature 6: Settings -> Defaults -> Apply also saves these fields into the
+    # ACTIVE preset's defaults, then refreshes their Settings-page boxes — those
+    # hold build-time values, and "Apply settings" would write them back.
+    apply_btn = _captured.get("ui_defaults_apply")
+    if apply_btn is None:
+        print("[hide-quicksettings] Defaults > Apply not found - preset defaults save not wired", flush=True)
+        return
+    setting_keys = [k for k in (shared.settings_components or {})
+                    if any(k == tpl.format(p=name) for name in _PresetArch.choices() for _, tpl, _ in rest)]
+
+    def _on_defaults_apply(*values):
+        preset = getattr(shared.opts, "forge_preset", None)
+        if preset:
+            _snapshot_preset(preset, rest, values)
+        return [getattr(shared.opts, k) for k in setting_keys]
+
+    apply_btn.click(_on_defaults_apply, inputs=rest_comps,
+                    outputs=[shared.settings_components[k] for k in setting_keys],
+                    queue=False, show_progress=False)
 
 
 def _on_after_component(component, **kwargs):
     elem_id = kwargs.get("elem_id")
-    if elem_id in {t[0] for t in _GEN_TARGETS}:
+    if elem_id == "ui_defaults_apply" or elem_id in {t[0] for t in _GEN_TARGETS}:
         _captured[elem_id] = component
 
 
 script_callbacks.on_after_component(_on_after_component)
 
 
-# ---------------------------------------------------------------- Feature 6
-# Settings -> Defaults -> Apply also saves the current ADetailer + hires /
-# img2img values into the ACTIVE preset's defaults. Explicit save on click —
-# per-image tweaking between clicks never touches the presets.
-
-def _save_preset_defaults(loadsave, values):
-    preset = getattr(shared.opts, "forge_preset", None)
-    if not preset:
-        print("[hide-quicksettings] defaults-save: no forge_preset", flush=True)
-        return 0
-
-    # Match by elem_id, not object identity: gradio can hand UiLoadsave
-    # different wrapper objects than the after_component callback sees.
-    value_by_elemid = {}
-    for (_path, comp), val in zip(loadsave.component_mapping.items(), values):
-        choices = ui_loadsave.radio_choices(comp)
-        if isinstance(val, int) and choices and val < len(choices):
-            val = choices[val]
-            if isinstance(val, tuple):
-                val = val[0]
-        eid = getattr(comp, "elem_id", None)
-        if eid:
-            value_by_elemid[eid] = val
-
-    targets, aligned, missing = [], [], []
-    for t in _GEN_TARGETS:
-        if t[0] in value_by_elemid:
-            targets.append(t)
-            aligned.append(value_by_elemid[t[0]])
-        else:
-            missing.append(t[0])
-    if missing:
-        print(f"[hide-quicksettings] defaults-save: {len(missing)} field(s) not in the "
-              f"settings mapping, skipped: {missing}", flush=True)
-    return _snapshot_preset(preset, targets, aligned)
-
-
-_original_ui_apply = ui_loadsave.UiLoadsave.ui_apply
-
-
-def _patched_ui_apply(self, *values):
-    result = _original_ui_apply(self, *values)
-    try:
-        n = _save_preset_defaults(self, values)
-        if n:
-            result = f"{result} Also saved {n} value(s) as '{getattr(shared.opts, 'forge_preset', '?')}' preset defaults."
-    except Exception as e:
-        print(f"[hide-quicksettings] preset defaults save failed: {e}", flush=True)
-    return result
-
-
-ui_loadsave.UiLoadsave.ui_apply = _patched_ui_apply
-
 # Apply the patch before UI is built (happens at import time via script loading)
 _apply_patch()
 
-# Register settings under a new section in Forge Neo Settings
-shared.options_templates.update(
-    shared.options_section(
+def _register_settings():
+    for key, info in shared.options_section(
         ("hide_quicksettings", "Hide Quicksettings", "ui"),
         {
             "hide_quicksettings": shared.OptionHTML(
@@ -357,7 +321,7 @@ shared.options_templates.update(
                 [],
                 "Hidden Quicksettings",
                 gr.CheckboxGroup,
-                lambda: {"choices": ["UI Preset", "Checkpoint", "VAE / Text Encoder", "Diffusion in Low Bits", "Refresh Button"]},
+                lambda: {"choices": list(HIDABLE_QUICKSETTINGS)},
             )
             .info("Select which quicksetting elements to hide from the top bar. Requires UI reload.")
             .needs_reload_ui(),
@@ -376,42 +340,44 @@ shared.options_templates.update(
             .info("Remove presets you never use from the UI Preset dropdown. The currently active preset always stays visible. Requires UI reload.")
             .needs_reload_ui(),
         },
-    ),
-)
+    ).items():
+        shared.opts.add_option(key, info)
 
-# Per-preset generation defaults, registered on each preset's own settings page.
-# ADetailer fields are generated for every unit slot (ad_max_models).
-for _name in _PresetArch.choices():
-    _fields = {
-        f"{_name}_default_prompt": shared.OptionInfo(
-            "", "Default prompt", gr.Textbox, {"lines": 6}
-        ).info("Filled into txt2img prompt when switching to this preset. Leave empty to keep the current prompt."),
-        f"{_name}_default_neg_prompt": shared.OptionInfo(
-            "", "Default negative prompt", gr.Textbox, {"lines": 3}
-        ).info("Filled into txt2img negative prompt when switching to this preset. Leave empty to keep the current one."),
-        f"{_name}_default_hr_upscaler": shared.OptionInfo(
-            "", "Default hires upscaler"
-        ).info("Hires-fix upscaler name for this preset (e.g. 4xUltrasharp_4xUltrasharpV10). Empty = leave alone."),
-        f"{_name}_default_hr_denoise": shared.OptionInfo(
-            "", "Default hires denoising strength"
-        ).info("e.g. 0.3 — empty = leave alone."),
-        f"{_name}_default_hr_scale": shared.OptionInfo(
-            "", "Default hires upscale by"
-        ).info("e.g. 1.25 — empty = leave alone."),
-        f"{_name}_default_i2i_denoise": shared.OptionInfo(
-            "", "Default img2img denoising strength"
-        ).info("e.g. 0.5 — empty = leave alone."),
-    }
-    for _u in range(1, _AD_UNITS + 1):
-        _fields[f"{_name}_default_ad_model_{_u}"] = shared.OptionInfo(
-            "", f"Default ADetailer model (unit {_u})"
-        ).info("Exact model filename, e.g. face_yolov9c.pt. Empty = leave alone.")
-        _fields[f"{_name}_default_ad_prompt_{_u}"] = shared.OptionInfo(
-            "", f"Default ADetailer prompt (unit {_u})", gr.Textbox, {"lines": 2}
-        ).info("Empty = leave alone; the word EMPTY = clear the field (ADetailer then uses the main prompt).")
-        _fields[f"{_name}_default_ad_neg_prompt_{_u}"] = shared.OptionInfo(
-            "", f"Default ADetailer negative prompt (unit {_u})", gr.Textbox, {"lines": 2}
-        ).info("Empty = leave alone; EMPTY = clear.")
-    shared.options_templates.update(
-        shared.options_section((f"ui_{_name}", _name.upper(), "presets"), _fields),
-    )
+    # Per-preset generation defaults, registered on each preset's own settings page.
+    # ADetailer fields are generated for every unit slot (ad_max_models).
+    for _name in _PresetArch.choices():
+        _fields = {
+            f"{_name}_default_prompt": shared.OptionInfo(
+                "", "Default prompt", gr.Textbox, {"lines": 6}
+            ).info("Filled into txt2img prompt when switching to this preset. Leave empty to keep the current prompt."),
+            f"{_name}_default_neg_prompt": shared.OptionInfo(
+                "", "Default negative prompt", gr.Textbox, {"lines": 3}
+            ).info("Filled into txt2img negative prompt when switching to this preset. Leave empty to keep the current one."),
+            f"{_name}_default_hr_upscaler": shared.OptionInfo(
+                "", "Default hires upscaler"
+            ).info("Hires-fix upscaler name for this preset (e.g. 4xUltrasharp_4xUltrasharpV10). Empty = leave alone."),
+            f"{_name}_default_hr_denoise": shared.OptionInfo(
+                "", "Default hires denoising strength"
+            ).info("e.g. 0.3 — empty = leave alone."),
+            f"{_name}_default_hr_scale": shared.OptionInfo(
+                "", "Default hires upscale by"
+            ).info("e.g. 1.25 — empty = leave alone."),
+            f"{_name}_default_i2i_denoise": shared.OptionInfo(
+                "", "Default img2img denoising strength"
+            ).info("e.g. 0.5 — empty = leave alone."),
+        }
+        for _u in range(1, _AD_UNITS + 1):
+            _fields[f"{_name}_default_ad_model_{_u}"] = shared.OptionInfo(
+                "", f"Default ADetailer model (unit {_u})"
+            ).info("Exact model filename, e.g. face_yolov9c.pt. Empty = leave alone.")
+            _fields[f"{_name}_default_ad_prompt_{_u}"] = shared.OptionInfo(
+                "", f"Default ADetailer prompt (unit {_u})", gr.Textbox, {"lines": 2}
+            ).info("Empty = leave alone; the word EMPTY = clear the field (ADetailer then uses the main prompt).")
+            _fields[f"{_name}_default_ad_neg_prompt_{_u}"] = shared.OptionInfo(
+                "", f"Default ADetailer negative prompt (unit {_u})", gr.Textbox, {"lines": 2}
+            ).info("Empty = leave alone; EMPTY = clear.")
+        for key, info in shared.options_section((f"ui_{_name}", _name.upper(), "presets"), _fields).items():
+            shared.opts.add_option(key, info)
+
+
+script_callbacks.on_ui_settings(_register_settings)
