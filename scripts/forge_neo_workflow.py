@@ -2,6 +2,8 @@ import gradio as gr
 from modules import script_callbacks, shared
 from modules_forge.presets import PresetArch as _PresetArch
 
+import preset_header  # this extension's folder: the header swap on a preset switch
+
 # Mapping of setting labels -> elem_id for Forge quicksetting dropdowns
 HIDABLE_QUICKSETTINGS = {
     "UI Preset":              "forge_ui_preset",
@@ -83,7 +85,8 @@ def _patched_make_checkpoint_manager_ui():
     else:
         refresh_button = ui_common.ToolButton(value=ui_common.refresh_symbol, elem_id="forge_refresh_checkpoint", tooltip="Refresh")
 
-    refresh_button.click(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
+    # Forge neo >= 2.3x chains on_refresh_checkpoint callbacks off this event (main_entry._refreshed_callback)
+    main_entry._event_refresh = refresh_button.click(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
     Context.root_block.load(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
 
     if "Diffusion in Low Bits" not in hidden:
@@ -131,8 +134,8 @@ def _apply_patch():
     main_entry.make_checkpoint_manager_ui = _patched_make_checkpoint_manager_ui
 
 # ---------------------------------------------------------------- Feature 3+5
-# Per-preset generation defaults: switching the UI Preset dropdown fills the
-# txt2img prompt / negative prompt, hires-fix upscaler / denoising / upscale-by,
+# Per-preset generation defaults: switching the UI Preset dropdown swaps the txt2img
+# prompt's header (preset_header.py) and fills the negative prompt, hires-fix upscaler / denoising / upscale-by,
 # and the ADetailer unit fields with that preset's defaults (Settings -> the
 # preset's own page, e.g. SD / XL). Every UI (re)load re-applies all but the prompts.
 # Empty default = leave that box alone.
@@ -263,11 +266,27 @@ def _wire_preset_swap(preset_dd):
         print("[hide-quicksettings] no components captured - preset swap not wired", flush=True)
         return
     comps = [_captured[t[0]] for t in targets]
+    # the main prompts (not the negatives) get their header swapped, not the whole template: see
+    # preset_header.py. They're inputs too, so the swap sees what's in the box
+    swapped = [i for i, t in enumerate(targets) if t[0] in ("txt2img_prompt", "img2img_prompt")]
 
-    def _on_apply(preset):
-        return _apply_preset(preset, targets)
+    def _on_apply(preset, *prompts):
+        out = _apply_preset(preset, targets)
+        out = out if isinstance(out, list) else [out]
+        new = str(getattr(shared.opts, f"{preset}_default_prompt", "") or "").strip()
+        if new and new != "EMPTY":
+            templates = [str(getattr(shared.opts, f"{p}_default_prompt", "") or "") for p in _PresetArch.choices()]
+            for i, current in zip(swapped, prompts):
+                value = preset_header.swap(current or "", new, templates)
+                try:
+                    _captured[targets[i][0]].value = value
+                except Exception:
+                    pass
+                out[i] = gr.update(value=value)
+        return out[0] if len(out) == 1 else out
 
-    preset_dd.change(_on_apply, inputs=[preset_dd], outputs=comps, queue=False, show_progress=False)
+    preset_dd.change(_on_apply, inputs=[preset_dd] + [comps[i] for i in swapped], outputs=comps,
+                     queue=False, show_progress=False)
 
     # Also apply on every page load, so ADetailer models and hires settings come
     # back after a restart regardless of ui-config — everything but the prompts.
